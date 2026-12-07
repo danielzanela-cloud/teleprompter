@@ -1,0 +1,882 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Teleprompter</title>
+<style>
+  :root{
+    --bg:#0b0d10;
+    --panel:#13171c;
+    --line:#242a31;
+    --txt:#e9edf2;
+    --dim:#8c97a4;
+    --accent:#f0b429;
+    --accent2:#2e7cf6;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%}
+  body{
+    background:var(--bg);color:var(--txt);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,Helvetica,Arial,sans-serif;
+    -webkit-font-smoothing:antialiased;
+  }
+  button{font:inherit;color:inherit;cursor:pointer}
+
+  /* ---------- EDITOR ---------- */
+  #editor{max-width:1080px;margin:0 auto;padding:28px 20px 60px}
+  header{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:18px}
+  h1{font-size:22px;margin:0;letter-spacing:-.2px}
+  header .sub{color:var(--dim);font-size:13px}
+
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px}
+  .card+.card{margin-top:14px}
+  .card h2{font-size:12px;letter-spacing:.09em;text-transform:uppercase;color:var(--dim);margin:0 0 12px}
+
+  textarea{
+    width:100%;min-height:300px;resize:vertical;
+    background:#0e1216;color:var(--txt);
+    border:1px solid var(--line);border-radius:10px;
+    padding:14px;font-size:15px;line-height:1.6;
+    font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  }
+  textarea:focus{outline:2px solid var(--accent2);outline-offset:1px}
+
+  .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:12px}
+  .ghost{background:transparent;border:1px solid var(--line);border-radius:9px;padding:9px 14px;font-size:14px}
+  .ghost:hover{border-color:#39414b;background:#171c22}
+  .breathbox{display:flex;gap:6px;align-items:center;font-size:13px;color:var(--dim);
+    border:1px solid var(--line);border-radius:9px;padding:4px 10px 4px 4px}
+  .breathbox input{width:64px;background:#0e1216;color:var(--txt);border:1px solid var(--line);border-radius:6px;padding:6px 8px;font:inherit}
+  .primary{
+    background:var(--accent);color:#12161b;border:0;border-radius:11px;
+    padding:14px 26px;font-size:17px;font-weight:650;letter-spacing:-.2px;
+  }
+  .primary:hover{filter:brightness(1.07)}
+
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:16px 22px}
+  .ctl label{display:flex;justify-content:space-between;font-size:13px;color:var(--dim);margin-bottom:7px}
+  .ctl label b{color:var(--txt);font-weight:600;font-variant-numeric:tabular-nums}
+  input[type=range]{width:100%;accent-color:var(--accent);height:22px}
+
+  .toggles{display:flex;gap:9px;flex-wrap:wrap}
+  .tg{border:1px solid var(--line);border-radius:999px;padding:8px 15px;font-size:13.5px;background:transparent;color:var(--dim)}
+  .tg[aria-pressed="true"]{background:#1d2530;border-color:var(--accent2);color:#fff}
+
+  .stats{display:flex;gap:24px;flex-wrap:wrap;font-size:13.5px;color:var(--dim);margin-top:4px}
+  .stats b{color:var(--txt);font-variant-numeric:tabular-nums}
+
+  kbd{
+    background:#0e1216;border:1px solid var(--line);border-bottom-width:2px;
+    border-radius:6px;padding:1.5px 7px;font-size:12px;font-family:ui-monospace,Menlo,monospace;color:var(--txt)
+  }
+  .keys{display:grid;grid-template-columns:repeat(auto-fit,minmax(215px,1fr));gap:9px 20px;font-size:13px;color:var(--dim)}
+  .keys div{display:flex;gap:9px;align-items:center}
+
+  /* ---------- PROMPTER ---------- */
+  #stage{position:fixed;inset:0;background:#000;display:none;overflow:hidden;z-index:50}
+  #stage.on{display:block}
+
+  #scroller{position:absolute;inset:0;will-change:transform}
+  /* .prompt vale para o palco e para o medidor invisível: o mesmo layout nos dois */
+  .prompt{
+    padding:42vh 0 62vh;
+    white-space:pre-wrap;word-wrap:break-word;
+    font-weight:600;letter-spacing:-.3px;
+    text-shadow:0 1px 0 rgba(0,0,0,.6);
+  }
+  #text{}
+  .prompt .p{margin:0 0 .1em}                       /* quebra de linha do roteiro: colada */
+  .prompt .p.gap,.prompt .mark.gap{margin-top:1.1em} /* linha em branco: respiro visual */
+  .prompt .mark{color:#6f7b8a;font-weight:500;font-size:.44em;letter-spacing:.02em;margin:0 0 .25em}
+  .prompt .hr{border:0;border-top:2px solid #2a3340;margin:.8em auto;width:30%}
+  .prompt .breath{display:block;height:.9em;position:relative}   /* [respiro X s] */
+  .prompt .breath .bl{position:absolute;left:0;top:0;font-size:.44em;color:#6f7b8a;font-weight:500;white-space:nowrap}
+
+  /* realce de leitura: já falado apaga, palavra da vez acende */
+  .prompt .w{transition:color .12s linear}
+  .prompt .w.said{color:#55606e}
+  .prompt .w.now{color:var(--accent)}
+
+  /* guia de leitura */
+  #guide{position:absolute;left:0;right:0;top:40%;pointer-events:none}
+  #guide .band{position:absolute;left:0;right:0;top:-2.2em;height:4.4em;
+    background:linear-gradient(to bottom,rgba(240,180,41,0) 0%,rgba(240,180,41,.06) 50%,rgba(240,180,41,0) 100%)}
+  #guide .tri{position:absolute;top:-11px;width:0;height:0;border-top:11px solid transparent;border-bottom:11px solid transparent}
+  #guide .l{left:0;border-left:16px solid var(--accent)}
+  #guide .r{right:0;border-right:16px solid var(--accent)}
+
+  /* relógio */
+  #clock{
+    position:absolute;z-index:4;pointer-events:none;
+    top:calc(12px + env(safe-area-inset-top));right:calc(14px + env(safe-area-inset-right));
+    text-align:right;font-variant-numeric:tabular-nums;
+    padding:8px 14px 10px;border-radius:12px;
+    background:rgba(0,0,0,.62);backdrop-filter:blur(7px);-webkit-backdrop-filter:blur(7px);
+  }
+  #clock .t{font-size:5.2vh;font-weight:700;line-height:1;color:#fff;letter-spacing:-.02em}
+  #clock .s{margin-top:5px;font-size:1.9vh;color:var(--dim);display:flex;gap:14px;justify-content:flex-end}
+  #clock.off{display:none}
+
+  #prog{position:absolute;top:0;left:0;height:3px;background:var(--accent);width:0;pointer-events:none;z-index:3}
+
+  #hud{
+    position:absolute;left:0;right:0;bottom:0;z-index:4;
+    display:flex;gap:8px;align-items:center;justify-content:center;flex-wrap:wrap;
+    padding:12px 14px calc(12px + env(safe-area-inset-bottom));
+    background:linear-gradient(to top,rgba(0,0,0,.92),rgba(0,0,0,0));
+    opacity:.22;transition:opacity .22s;
+  }
+  #hud:hover,#hud.show{opacity:1}
+  #hud button{background:#191f27;border:1px solid #2b333d;border-radius:9px;padding:9px 13px;font-size:13.5px}
+  #hud button:hover{background:#222a34}
+  #hud .big{background:var(--accent);color:#12161b;border:0;font-weight:650;min-width:112px}
+  #hud .read{color:var(--dim);font-size:13px;font-variant-numeric:tabular-nums;padding:0 6px}
+
+  /* câmera (preview) e indicador de gravação */
+  #camBox{position:absolute;z-index:4;left:calc(12px + env(safe-area-inset-left));top:calc(12px + env(safe-area-inset-top));
+    width:17vh;aspect-ratio:3/4;border-radius:12px;overflow:hidden;border:2px solid rgba(255,255,255,.18);
+    background:#000;display:none;pointer-events:none}
+  #cam{width:100%;height:100%;object-fit:cover;transform:scaleX(-1)}
+  #recBadge{position:absolute;z-index:5;top:calc(12px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);
+    padding:6px 12px;border-radius:999px;background:rgba(0,0,0,.7);color:#ff5a5a;font-weight:700;font-size:14px;
+    font-variant-numeric:tabular-nums;white-space:nowrap;display:none;pointer-events:none}
+  #count{position:absolute;inset:0;display:none;align-items:center;justify-content:center;
+    font-size:22vh;font-weight:800;color:var(--accent);z-index:6;background:rgba(0,0,0,.55)}
+  #count.on{display:flex}
+  #done{position:absolute;inset:0;display:none;align-items:center;justify-content:center;
+    font-size:4vh;font-weight:700;color:var(--dim);z-index:5}
+  #done.on{display:flex}
+  @media (max-width:520px){ #hud .read{display:none} }
+</style>
+</head>
+<body>
+
+<div id="editor">
+  <header>
+    <h1>Teleprompter</h1>
+    <span class="sub">cole o roteiro, escolha a velocidade e grave</span>
+  </header>
+
+  <div class="card">
+    <h2>Roteiro</h2>
+    <textarea id="script" spellcheck="false" placeholder="Cole aqui o roteiro do episódio…
+
+Linhas de marcação — títulos com #, notas entre [colchetes] ou (parênteses) e linhas com > — podem ser ocultadas no prompter.
+Respiro: [respiro 0,5s] — o prompter para nesse ponto pelo tempo indicado."></textarea>
+    <div class="row">
+      <button class="ghost" id="loadBtn">Carregar arquivo .txt / .md</button>
+      <input type="file" id="file" accept=".txt,.md,.markdown,text/plain" hidden>
+      <button class="ghost" id="clearBtn">Limpar</button>
+    </div>
+    <div class="row">
+      <button class="ghost" id="breathBtn">+ Adicionar respiro</button>
+      <label class="breathbox">de <input type="number" id="breathSec" min="0" max="10" step="0.1" value="0.5"> s
+        <span style="color:#6f7b8a">(insere na posição do cursor)</span></label>
+    </div>
+    <div class="row"><span class="stats" id="stats"></span></div>
+    <div id="lastTake" class="row"></div>
+  </div>
+
+  <div class="card">
+    <h2>Ajustes</h2>
+    <div class="grid">
+      <div class="ctl">
+        <label>Velocidade <b><span id="vSpeed"></span> palavras/min</b></label>
+        <input type="range" id="speed" min="10" max="320" step="2">
+      </div>
+      <div class="ctl">
+        <label>Tamanho da letra <b><span id="vFont"></span> px</b></label>
+        <input type="range" id="font" min="22" max="160" step="2">
+      </div>
+      <div class="ctl">
+        <label>Entrelinha <b><span id="vLh"></span></b></label>
+        <input type="range" id="lh" min="110" max="230" step="5">
+      </div>
+      <div class="ctl">
+        <label>Largura do texto <b><span id="vWidth"></span>%</b></label>
+        <input type="range" id="width" min="40" max="100" step="2">
+      </div>
+      <div class="ctl">
+        <label>Pausa automática entre blocos <b><span id="vPause"></span> s</b></label>
+        <input type="range" id="pause" min="0" max="30" step="1">
+      </div>
+    </div>
+    <div class="row toggles" style="margin-top:16px">
+      <button class="tg" id="tgMirrorX" aria-pressed="false">Espelhar na horizontal</button>
+      <button class="tg" id="tgMirrorY" aria-pressed="false">Espelhar na vertical</button>
+      <button class="tg" id="tgMarks" aria-pressed="true">Ocultar marcações</button>
+      <button class="tg" id="tgAlign" aria-pressed="false">Centralizar</button>
+      <button class="tg" id="tgCount" aria-pressed="true">Contagem 3…2…1</button>
+      <button class="tg" id="tgKaraoke" aria-pressed="true">Marcar onde falar</button>
+      <button class="tg" id="tgClock" aria-pressed="true">Relógio na tela</button>
+      <button class="tg" id="tgRec" aria-pressed="false">Gravar vídeo junto ao tocar</button>
+    </div>
+  </div>
+
+  <div class="row" style="margin-top:20px">
+    <button class="primary" id="startBtn">Começar a gravar ▸</button>
+    <span class="sub">abre em tela cheia · <kbd>Esc</kbd> volta para cá</span>
+  </div>
+
+  <div class="card" style="margin-top:22px">
+    <h2>Atalhos durante a leitura</h2>
+    <div class="keys">
+      <div><kbd>espaço</kbd> toca / pausa</div>
+      <div><kbd>↑</kbd> <kbd>↓</kbd> mais / menos velocidade</div>
+      <div><kbd>→</kbd> <kbd>←</kbd> pula 3 s à frente / atrás</div>
+      <div><kbd>+</kbd> <kbd>−</kbd> tamanho da letra</div>
+      <div><kbd>R</kbd> volta ao início e zera o cronômetro</div>
+      <div><kbd>M</kbd> espelha · <kbd>F</kbd> tela cheia</div>
+      <div><kbd>K</kbd> liga/desliga o realce · <kbd>C</kbd> o relógio</div>
+      <div><kbd>G</kbd> começa/para a gravação</div>
+      <div><kbd>Esc</kbd> sai do prompter</div>
+      <div>clicar no meio da tela: toca / pausa</div>
+      <div>roda do mouse ou arrastar: reposiciona o texto</div>
+      <div>controle sem fio de apresentação: botões de avançar e voltar tocam e pausam</div>
+    </div>
+  </div>
+</div>
+
+<div id="stage">
+  <div id="prog"></div>
+  <div id="camBox"><video id="cam" muted playsinline></video></div>
+  <div id="recBadge"></div>
+  <div id="scroller"><div id="text" class="prompt"></div></div>
+  <div id="guide"><div class="band"></div><div class="tri l"></div><div class="tri r"></div></div>
+  <div id="clock">
+    <div class="t" id="cElapsed">0:00</div>
+    <div class="s"><span id="cRem"></span><span id="cWall"></span></div>
+  </div>
+  <div id="done" class="">fim do roteiro</div>
+  <div id="count"></div>
+  <div id="hud">
+    <button class="big" id="hPlay">Tocar</button>
+    <button id="hRestart">Início</button>
+    <button id="hSlow">Veloc. −</button>
+    <button id="hFast">Veloc. +</button>
+    <span class="read" id="hRead"></span>
+    <button id="hSmall">A−</button>
+    <button id="hBig">A+</button>
+    <button id="hMirror">Espelhar</button>
+    <button id="hRec">● Gravar</button>
+    <button id="hFull">Tela cheia</button>
+    <button id="hExit">Sair</button>
+  </div>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  var $ = function(id){ return document.getElementById(id); };
+  var KEY = "teleprompter.v1";
+
+  var S = {
+    script:"", speed:48, font:56, lh:150, width:82, pause:0,
+    mirrorX:false, mirrorY:false, hideMarks:true, center:false, countdown:true,
+    karaoke:true, clock:true, rec:false
+  };
+
+  /* ---------- memória local ---------- */
+  function save(){
+    try{ localStorage.setItem(KEY, JSON.stringify(S)); }catch(e){}
+  }
+  function load(){
+    try{
+      var raw = localStorage.getItem(KEY);
+      if(raw){ var o = JSON.parse(raw); for(var k in S){ if(o[k]!==undefined) S[k]=o[k]; } }
+    }catch(e){}
+  }
+  load();
+
+  /* ---------- roteiro -> HTML ---------- */
+  function esc(s){ return s.replace(/[&<>]/g, function(c){ return {"&":"&amp;","<":"&lt;",">":"&gt;"}[c]; }); }
+  function inline(s){
+    return s
+      .replace(/\[([^\]]+)\]\((?:[^)]+)\)/g,"$1")   // [texto](link)
+      .replace(/(\*\*|__)(.*?)\1/g,"$2")
+      .replace(/(^|[\s(])[*_]([^*_\n]+)[*_](?=$|[\s.,;:!?)])/g,"$1$2")
+      .replace(/`([^`]*)`/g,"$1")
+      .replace(/~~(.*?)~~/g,"$1");
+  }
+  function isMark(l){
+    if(/^#{1,6}\s/.test(l)) return true;             // # título
+    if(/^>\s?/.test(l)) return true;                 // > nota
+    if(/^\s*[\[(].*[\])]\s*$/.test(l)) return true;  // [nota] (nota)
+    // rótulo curto todo em maiúsculas: LOCUÇÃO:, CENA 3, B-ROLL
+    var bare = l.replace(/[*_`#>]/g,"").trim();
+    if(bare.length<=60 && /[A-Za-zÀ-ÿ]{2}/.test(bare) && bare === bare.toUpperCase()) return true;
+    return false;
+  }
+  function fmtSec(n){ return String(n.toFixed(1)).replace(".",","); }
+
+  // Cada linha do roteiro vira uma linha do prompter: a quebra que você escreveu
+  // é a quebra que aparece na tela. Linha em branco abre um respiro visual.
+  // [respiro X s] vira uma parada de X segundos naquele ponto.
+  function build(raw, hideMarks){
+    var lines = String(raw||"").replace(/\r/g,"").split("\n");
+    var out = [], gap = false;
+    function wrap(s){   // cada palavra num span, para o realce de leitura
+      return s.split(/(\s+)/).map(function(part){
+        return /^\s*$/.test(part) ? part : '<span class="w">'+part+'</span>';
+      }).join("");
+    }
+    function cls(base){                    // "gap" = respiro visual antes deste bloco
+      var c = base + (gap && out.length ? " gap" : "");
+      gap = false;
+      return c;
+    }
+    for(var i=0;i<lines.length;i++){
+      var t = lines[i].trim();
+      if(!t){ gap = true; continue; }                                    // linha em branco
+      if(/^\s*(---|\*\*\*|___|===)+\s*$/.test(t)){ out.push('<hr class="hr">'); gap=false; continue; }
+      var rb = t.match(/^\[\s*respiro(?:\s+([\d.,]+)\s*s?)?\s*\]$/i);   // [respiro] ou [respiro 0,5s]
+      if(rb){
+        var sec = rb[1] ? parseFloat(rb[1].replace(",",".")) : 0.5;
+        if(!(sec >= 0)) sec = 0.5;
+        var lbl = hideMarks ? '' : '<span class="bl">respiro '+fmtSec(sec)+' s</span>';
+        out.push('<p class="breath" data-s="'+sec+'">'+lbl+'</p>');
+        gap = false;
+        continue;
+      }
+      if(isMark(t)){
+        if(hideMarks){ gap = true; continue; }                           // marcação some, respiro visual fica
+        var clean = t.replace(/^#{1,6}\s*/,"").replace(/^>\s?/,"");
+        out.push('<p class="'+cls("mark")+'">'+esc(inline(clean))+'</p>');
+        continue;
+      }
+      var txt = t.replace(/^\s*[-*+]\s+/,"• ").replace(/^\s*\d+[.)]\s+/, function(m){ return m.trim()+" "; });
+      out.push('<p class="'+cls("p")+'">'+wrap(esc(inline(txt)))+'</p>');
+    }
+    return out.join("") || '<p class="p" style="color:#6f7b8a">(roteiro vazio)</p>';
+  }
+  function wordCount(raw, hideMarks){
+    var lines = String(raw||"").replace(/\r/g,"").split("\n"), n = 0;
+    for(var i=0;i<lines.length;i++){
+      var t = lines[i].trim();
+      if(!t) continue;
+      if(hideMarks && isMark(t)) continue;
+      if(/^\s*(---|\*\*\*|___|===)+\s*$/.test(t)) continue;
+      n += t.split(/\s+/).filter(Boolean).length;
+    }
+    return n;
+  }
+
+  /* ---------- editor ---------- */
+  var elScript=$("script"), elStats=$("stats");
+  var sl={ speed:$("speed"), font:$("font"), lh:$("lh"), width:$("width"), pause:$("pause") };
+  var vw={ speed:$("vSpeed"), font:$("vFont"), lh:$("vLh"), width:$("vWidth"), pause:$("vPause") };
+  var tg={ mirrorX:$("tgMirrorX"), mirrorY:$("tgMirrorY"), hideMarks:$("tgMarks"), center:$("tgAlign"),
+           countdown:$("tgCount"), karaoke:$("tgKaraoke"), clock:$("tgClock"), rec:$("tgRec") };
+
+  function mmss(s){
+    if(!isFinite(s)||s<0) s=0;
+    s = Math.round(s);
+    var m = Math.floor(s/60);
+    return m+":"+String(s%60).padStart(2,"0");
+  }
+
+  // Medidor invisível com o mesmo layout do palco: dá a posição final do texto
+  // e o tempo de respiros, antes de tocar. Serve para o editor (velocidade em palavras/min).
+  var meter = document.createElement("div");
+  meter.className = "prompt";
+  meter.style.cssText = "position:fixed;left:-99999px;top:0;visibility:hidden";
+  document.body.appendChild(meter);
+  function layoutInfo(){
+    var words = wordCount(S.script, S.hideMarks);
+    if(!words) return null;
+    var vh = window.innerHeight;
+    meter.style.width = Math.round(window.innerWidth*S.width/100)+"px";
+    meter.style.fontSize = S.font+"px";
+    meter.style.lineHeight = (S.lh/100);
+    meter.style.textAlign = S.center ? "center" : "left";
+    meter.innerHTML = build(S.script, S.hideMarks);
+    var ws = meter.querySelectorAll(".p .w");
+    if(!ws.length) return null;
+    var last = ws[ws.length-1];
+    var endPos = Math.max(1, last.offsetTop + last.offsetHeight/2 - 0.40*vh);
+    var hold = 0;
+    meter.querySelectorAll(".breath").forEach(function(b){ hold += parseFloat(b.getAttribute("data-s"))||0; });
+    if(S.pause>0) hold += S.pause * meter.querySelectorAll(".p.gap, .mark.gap").length;
+    return { words:words, endPos:endPos, holdSec:hold };
+  }
+  function paintSpeedLabel(){
+    var li = layoutInfo();
+    vw.speed.textContent = li ? Math.round(li.words*60/(li.endPos/S.speed + li.holdSec)) : "—";
+  }
+
+  function paintEditor(){
+    elScript.value = S.script;
+    sl.speed.value=S.speed; sl.font.value=S.font; sl.lh.value=S.lh; sl.width.value=S.width;
+    sl.pause.value=Math.round(S.pause*10);
+    vw.font.textContent=S.font;
+    vw.lh.textContent=(S.lh/100).toFixed(2); vw.width.textContent=S.width;
+    vw.pause.textContent=fmtSec(S.pause);
+    paintSpeedLabel();
+    for(var k in tg) tg[k].setAttribute("aria-pressed", S[k] ? "true":"false");
+    stats();
+  }
+  function stats(){
+    var w = wordCount(S.script, S.hideMarks);
+    var li = layoutInfo();
+    var html = "<span><b>"+w+"</b> palavras</span>";
+    if(li){
+      var sec = li.endPos/S.speed + li.holdSec;
+      html += "<span>duração estimada <b>"+mmss(sec)+"</b></span><span><b>"+Math.round(w*60/sec)+"</b> palavras/min</span>";
+    }
+    elStats.innerHTML = html;
+  }
+
+  elScript.addEventListener("input", function(){ S.script = elScript.value; save(); stats(); });
+
+  // + Adicionar respiro: insere [respiro X s] na posição do cursor
+  $("breathBtn").addEventListener("click", function(){
+    var sec = parseFloat(String($("breathSec").value).replace(",",".")); if(!(sec>=0)) sec = 0.5;
+    var ins = "\n[respiro "+fmtSec(sec)+" s]\n";
+    var a = elScript.selectionStart, b = elScript.selectionEnd;
+    if(a==null){ a = b = elScript.value.length; }
+    elScript.value = elScript.value.slice(0,a) + ins + elScript.value.slice(b);
+    var caret = a + ins.length;
+    elScript.focus();
+    elScript.setSelectionRange(caret, caret);
+    S.script = elScript.value; save(); stats();
+  });
+
+  var clearArmed = false, clearTimer = null;
+  $("clearBtn").addEventListener("click", function(){
+    var b = $("clearBtn");
+    if(!S.script){ return; }
+    if(!clearArmed){                       // 1º clique: pede confirmação
+      clearArmed = true;
+      b.textContent = "Clique de novo para apagar";
+      clearTimer = setTimeout(function(){ clearArmed=false; b.textContent="Limpar"; }, 4000);
+      return;
+    }
+    clearTimeout(clearTimer); clearArmed=false; b.textContent="Limpar";
+    S.script=""; elScript.value=""; save(); stats(); elScript.focus();
+  });
+  $("loadBtn").addEventListener("click", function(){ $("file").click(); });
+  $("file").addEventListener("change", function(e){
+    var f = e.target.files && e.target.files[0]; if(!f) return;
+    var r = new FileReader();
+    r.onload = function(){ S.script = String(r.result||""); elScript.value=S.script; save(); stats(); };
+    r.readAsText(f, "utf-8");
+    e.target.value = "";
+  });
+  ["speed","font","lh","width"].forEach(function(k){
+    sl[k].addEventListener("input", function(){
+      S[k] = parseInt(sl[k].value,10);
+      if(k==="speed") paintSpeedLabel();
+      else vw[k].textContent = (k==="lh") ? (S.lh/100).toFixed(2) : S[k];
+      save(); stats(); if(stageOn) applyStyle();
+    });
+  });
+  sl.pause.addEventListener("input", function(){
+    S.pause = parseInt(sl.pause.value,10)/10;
+    vw.pause.textContent = fmtSec(S.pause);
+    save(); stats(); if(stageOn) applyStyle();
+  });
+  Object.keys(tg).forEach(function(k){
+    tg[k].addEventListener("click", function(){
+      S[k] = !S[k]; tg[k].setAttribute("aria-pressed", S[k]?"true":"false");
+      save(); stats(); if(stageOn){ renderText(); applyStyle(); }
+    });
+  });
+
+  /* ---------- câmera e gravação do take ---------- */
+  // Grava com a câmera frontal enquanto o texto passa. O arquivo é baixado
+  // ao parar (Files no iPhone). Exige página https ou localhost, e a permissão
+  // de câmera e microfone do navegador.
+  var cam=$("cam"), camBox=$("camBox"), recBadge=$("recBadge"), lastTake=$("lastTake"), hRec=$("hRec");
+  var camStream=null, recorder=null, recChunks=[], recStart=0, recTimer=null, recMime="", wakeLock=null;
+
+  function warn(msg){
+    lastTake.textContent = msg;
+    recBadge.style.display="block"; recBadge.textContent=msg;
+    setTimeout(function(){ if(!recorder) recBadge.style.display="none"; }, 5000);
+  }
+  function pickMime(){
+    if(!window.MediaRecorder || !MediaRecorder.isTypeSupported) return "";
+    var c=["video/mp4","video/webm;codecs=vp9,opus","video/webm"];
+    for(var i=0;i<c.length;i++){ try{ if(MediaRecorder.isTypeSupported(c[i])) return c[i]; }catch(e){} }
+    return "";
+  }
+  function camOn(){
+    if(camStream) return Promise.resolve(true);
+    if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder){
+      warn("Este navegador não grava vídeo aqui. No iPhone, use o Safari, e abra o arquivo por https ou pelo Arquivos.");
+      return Promise.resolve(false);
+    }
+    return navigator.mediaDevices.getUserMedia({
+      video:{ facingMode:"user", width:{ideal:1920}, height:{ideal:1080} }, audio:true
+    }).then(function(s){
+      camStream=s; cam.srcObject=s; camBox.style.display="block";
+      var p=cam.play(); if(p && p.catch) p.catch(function(){});
+      return true;
+    }).catch(function(e){
+      warn("Não consegui a câmera ("+((e&&e.name)||"erro")+"). Confira a permissão de câmera e microfone.");
+      return false;
+    });
+  }
+  function camOff(){
+    if(recorder) return;                      // só solta a câmera depois de parar a gravação
+    if(camStream){ camStream.getTracks().forEach(function(t){ t.stop(); }); camStream=null; }
+    cam.srcObject=null; camBox.style.display="none";
+  }
+  function recTick(){ if(recorder) recBadge.textContent="● REC "+mmss((Date.now()-recStart)/1000); }
+  function recStartNow(){
+    if(!camStream || recorder) return;
+    recMime = pickMime();
+    recChunks=[];
+    try{ recorder = recMime ? new MediaRecorder(camStream,{mimeType:recMime}) : new MediaRecorder(camStream); }
+    catch(e){ recorder = new MediaRecorder(camStream); }
+    recMime = recorder.mimeType || recMime || "video/mp4";
+    recorder.ondataavailable = function(e){ if(e.data && e.data.size) recChunks.push(e.data); };
+    recorder.onstop = recFinish;
+    recorder.start(1000);
+    recStart = Date.now();
+    recBadge.style.display="block"; recBadge.textContent="● REC 0:00";
+    clearInterval(recTimer); recTimer = setInterval(recTick, 500);
+    hRec.textContent = "■ Parar gravação";
+    lastTake.textContent = "";
+    if(navigator.wakeLock){
+      navigator.wakeLock.request("screen").then(function(w){ wakeLock=w; }).catch(function(){});
+    }
+  }
+  function recStopNow(){ if(recorder && recorder.state!=="inactive") recorder.stop(); }
+  function toggleRec(){
+    if(recorder){ recStopNow(); return; }
+    camOn().then(function(ok){ if(ok) recStartNow(); });
+  }
+  function recFinish(){
+    clearInterval(recTimer); recTimer=null;
+    var type=(recMime||"video/mp4").split(";")[0];
+    var blob=new Blob(recChunks,{type:type});
+    recChunks=[]; recorder=null;
+    if(wakeLock){ try{ wakeLock.release(); }catch(e){} wakeLock=null; }
+    recBadge.style.display="none";
+    hRec.textContent = "● Gravar";
+    var ext = type.indexOf("mp4")>=0 ? "mp4" : "webm";
+    var d=new Date(), p2=function(n){ return String(n).padStart(2,"0"); };
+    var name="take-"+d.getFullYear()+p2(d.getMonth()+1)+p2(d.getDate())+"-"+p2(d.getHours())+p2(d.getMinutes())+"."+ext;
+    var mb=(blob.size/1048576).toFixed(1);
+    var url=URL.createObjectURL(blob);
+    var label="Baixar o take "+name+" ("+mb+" MB)";
+    // link na tela de edição e também na tela final do prompter
+    lastTake.innerHTML="";
+    var a=document.createElement("a");
+    a.href=url; a.download=name; a.textContent=label;
+    a.style.cssText="color:var(--accent);font-size:14px";
+    lastTake.appendChild(a);
+    done.querySelectorAll("a").forEach(function(x){ x.remove(); });
+    var a2=a.cloneNode(true); a2.style.cssText="color:var(--accent);font-size:4vh;margin-top:3vh;pointer-events:auto";
+    done.appendChild(a2);
+    if(!stageOn) camOff();
+  }
+
+  /* ---------- prompter ---------- */
+  var stage=$("stage"), scroller=$("scroller"), text=$("text"),
+      prog=$("prog"), hud=$("hud"), count=$("count"), done=$("done"), hRead=$("hRead"), clock=$("clock");
+  var stageOn=false, playing=false, pos=0, maxPos=1, endPos=1, last=0, raf=null, hudTimer=null, counting=false;
+  var words=[], wMid=[], ptr=0, nowEl=null;
+  var holds=[], holdSecTotal=0, holdLeft=0, wordsTotal=0, elapsed=0;
+
+  function renderText(){ text.innerHTML = build(S.script, S.hideMarks); }
+  function applyStyle(){
+    text.style.fontSize = S.font+"px";
+    text.style.lineHeight = (S.lh/100);
+    text.style.width = S.width+"%";
+    text.style.margin = "0 auto";
+    text.style.textAlign = S.center ? "center" : "left";
+    var t = "";
+    if(S.mirrorX) t += " scaleX(-1)";
+    if(S.mirrorY) t += " scaleY(-1)";
+    scroller.style.transform = t.trim();
+    clock.className = S.clock ? "" : "off";
+    measure();
+  }
+
+  /* --- realce de leitura: palavra por palavra, pela altura da linha --- */
+  // Dentro de cada linha o ponto cresce da esquerda para a direita,
+  // então o realce varre a linha em vez de apagá-la de uma vez.
+  function indexWords(){
+    words = text.querySelectorAll(".p .w");
+    var n = words.length;
+    wMid = new Array(n);
+    var lineH = Math.max(1, S.font * (S.lh/100));
+    var i = 0;
+    while(i < n){
+      var top = words[i].offsetTop;
+      var j = i, minL = Infinity, maxR = -Infinity;
+      while(j < n && Math.abs(words[j].offsetTop - top) <= 2){
+        var l = words[j].offsetLeft, r = l + words[j].offsetWidth;
+        if(l < minL) minL = l;
+        if(r > maxR) maxR = r;
+        j++;
+      }
+      var nextTop = (j < n) ? words[j].offsetTop : top + lineH;
+      var span = Math.min(lineH, Math.max(1, nextTop - top));
+      var wide = Math.max(1, maxR - minL);
+      for(var k = i; k < j; k++){
+        var frac = (words[k].offsetLeft - minL) / wide;
+        if(frac < 0) frac = 0;
+        if(frac > 0.999) frac = 0.999;
+        wMid[k] = top + span*frac;
+      }
+      i = j;
+    }
+    for(var m = 0; m < n; m++) words[m].className = "w";
+    ptr = 0; nowEl = null;
+  }
+  function clearKaraoke(){
+    for(var i=0;i<words.length;i++) words[i].className = "w";
+    ptr = 0; nowEl = null;
+  }
+  function paintKaraoke(){
+    if(!S.karaoke || !words.length) return;
+    var guideY = pos + window.innerHeight*0.40;
+    while(ptr < words.length && wMid[ptr] < guideY){ words[ptr].className = "w said"; ptr++; }
+    while(ptr > 0 && wMid[ptr-1] >= guideY){ ptr--; words[ptr].className = "w"; }
+    var cur = ptr < words.length ? words[ptr] : null;
+    if(nowEl && nowEl !== cur && nowEl.className.indexOf("said") < 0) nowEl.className = "w";
+    if(cur && cur.className !== "w now") cur.className = "w now";
+    nowEl = cur;
+  }
+
+  function measure(){
+    var h = text.scrollHeight;
+    maxPos = Math.max(1, h - window.innerHeight);
+    indexWords();
+    // ponto final: quando a última palavra chega à linha-guia
+    if(words.length){
+      var lw = words[words.length-1];
+      endPos = Math.min(maxPos, Math.max(1, lw.offsetTop + lw.offsetHeight/2 - 0.40*window.innerHeight));
+    } else endPos = maxPos;
+    // paradas: respiros manuais e, se ligada, a pausa automática entre blocos
+    holds = [];
+    text.querySelectorAll(".breath").forEach(function(b){
+      holds.push({ top:b.offsetTop, s:parseFloat(b.getAttribute("data-s"))||0 });
+    });
+    if(S.pause>0) text.querySelectorAll(".p.gap, .mark.gap").forEach(function(b){
+      holds.push({ top:b.offsetTop, s:S.pause });
+    });
+    holds.sort(function(a,b){ return a.top - b.top; });
+    holdSecTotal = 0;
+    for(var i=0;i<holds.length;i++) holdSecTotal += holds[i].s;
+    wordsTotal = wordCount(S.script, S.hideMarks);
+    if(!S.karaoke) clearKaraoke();
+    if(pos > maxPos) pos = maxPos;
+    place();
+  }
+
+  function remainingSec(){
+    var g = window.innerHeight*0.40;
+    var s = Math.max(0, endPos - pos) / S.speed;
+    for(var i=0;i<holds.length;i++){ if(holds[i].top > pos + g) s += holds[i].s; }
+    return s;
+  }
+  function liveWpm(){
+    var sec = endPos/S.speed + holdSecTotal;
+    return sec > 0 ? Math.round(wordsTotal*60/sec) : 0;
+  }
+  function place(){
+    text.style.transform = "translate3d(0,"+(-pos)+"px,0)";
+    prog.style.width = Math.min(100, pos/endPos*100)+"%";
+    var rem = remainingSec();
+    hRead.textContent = liveWpm()+" palavras/min · falta "+mmss(rem);
+    done.className = (pos>=endPos-0.5) ? "on" : "";
+    paintKaraoke();
+    paintClock(rem);
+  }
+
+  /* --- relógio: tempo de take, o que falta e a hora --- */
+  function paintClock(rem){
+    if(!S.clock) return;
+    $("cElapsed").textContent = mmss(elapsed);
+    $("cRem").textContent = "falta "+mmss(rem);
+    var d = new Date();
+    $("cWall").textContent = d.getHours()+":"+String(d.getMinutes()).padStart(2,"0");
+  }
+  var wallTimer = null;
+
+  function step(ts){
+    if(!playing){ raf=null; return; }
+    if(!last) last = ts;
+    var dt = (ts-last)/1000; last = ts;
+    if(dt>0.25) dt=0.25;
+    elapsed += dt;
+    if(holdLeft>0){                        // parado num respiro
+      holdLeft -= dt;
+      if(holdLeft > 0){ place(); raf = requestAnimationFrame(step); return; }
+      dt = 0;
+    }
+    var g = window.innerHeight*0.40;
+    var prev = pos + g;
+    pos += S.speed*dt;
+    var cur = pos + g;
+    for(var i=0;i<holds.length;i++){       // cruzou um respiro agora: para exatamente nele
+      var h = holds[i];
+      if(h.top > prev + 0.01 && h.top <= cur && h.s > 0){
+        pos = h.top - g; holdLeft = h.s; break;
+      }
+    }
+    if(pos >= endPos){ pos = endPos; playing=false; paintHud(); place(); recStopNow(); raf=null; return; }
+    place();
+    raf = requestAnimationFrame(step);
+  }
+  function play(){
+    if(pos>=endPos-0.5) pos=0;
+    playing=true; last=0; paintHud();
+    if(!raf) raf = requestAnimationFrame(step);
+  }
+  function pause(){ playing=false; paintHud(); }
+  function toggle(){ if(counting) return; playing ? pause() : play(); }
+  function paintHud(){ $("hPlay").textContent = playing ? "Pausar" : "Tocar"; }
+  function restart(){ pos=0; elapsed=0; holdLeft=0; clearKaraoke(); place(); }
+
+  function showHud(){
+    hud.classList.add("show");
+    clearTimeout(hudTimer);
+    hudTimer = setTimeout(function(){ hud.classList.remove("show"); }, 2600);
+  }
+
+  function openStage(){
+    stageOn=true; stage.classList.add("on");
+    renderText(); applyStyle();
+    restart(); paintHud(); showHud();
+    document.body.style.overflow="hidden";
+    clearInterval(wallTimer);
+    wallTimer = setInterval(function(){ if(stageOn && !playing) paintClock(remainingSec()); }, 1000);
+    try{ if(!document.fullscreenElement) document.documentElement.requestFullscreen(); }catch(e){}
+    var ready = S.rec ? camOn() : Promise.resolve(false);
+    ready.then(function(){
+      if(S.countdown) runCount();
+      else { play(); if(S.rec) recStartNow(); }
+    });
+  }
+  function closeStage(){
+    recStopNow();
+    pause(); stageOn=false; stage.classList.remove("on");
+    clearInterval(wallTimer); wallTimer=null;
+    document.body.style.overflow="";
+    try{ if(document.fullscreenElement) document.exitFullscreen(); }catch(e){}
+    if(!recorder) camOff();
+    paintEditor();
+  }
+  function runCount(){
+    counting=true; var n=3;
+    count.textContent=n; count.classList.add("on");
+    var iv = setInterval(function(){
+      n--;
+      if(n<=0){ clearInterval(iv); count.classList.remove("on"); counting=false; play(); if(S.rec) recStartNow(); }
+      else count.textContent=n;
+    }, 1000);
+  }
+
+  $("startBtn").addEventListener("click", openStage);
+
+  /* botões do prompter */
+  $("hPlay").addEventListener("click", toggle);
+  $("hRestart").addEventListener("click", restart);
+  $("hSlow").addEventListener("click", function(){ setSpeed(-5); });
+  $("hFast").addEventListener("click", function(){ setSpeed(5); });
+  $("hSmall").addEventListener("click", function(){ setFont(-4); });
+  $("hBig").addEventListener("click", function(){ setFont(4); });
+  $("hMirror").addEventListener("click", function(){ S.mirrorX=!S.mirrorX; save(); applyStyle(); });
+  $("hFull").addEventListener("click", function(){
+    try{
+      if(document.fullscreenElement) document.exitFullscreen();
+      else document.documentElement.requestFullscreen();
+    }catch(e){}
+  });
+  $("hExit").addEventListener("click", closeStage);
+  $("hRec").addEventListener("click", toggleRec);
+  hud.addEventListener("click", function(e){
+    e.stopPropagation();
+    if(e.target && e.target.blur) e.target.blur();   // senão o espaço aciona o botão em foco
+  });
+
+  function setSpeed(d){
+    S.speed = Math.min(320, Math.max(10, S.speed + d));
+    save(); place(); showHud();
+    sl.speed.value=S.speed; paintSpeedLabel();
+  }
+  function setFont(d){
+    S.font = Math.min(160, Math.max(22, S.font + d));
+    save(); applyStyle(); showHud();
+    vw.font.textContent=S.font; sl.font.value=S.font;
+  }
+  function jump(sec){ pos = Math.min(endPos, Math.max(0, pos + S.speed*sec)); place(); showHud(); }
+
+  /* mouse, toque, roda */
+  stage.addEventListener("mousemove", showHud);
+  stage.addEventListener("wheel", function(e){
+    e.preventDefault();
+    pos = Math.min(maxPos, Math.max(0, pos + e.deltaY*0.6));
+    place(); showHud();
+  }, {passive:false});
+
+  var drag=null;
+  scroller.addEventListener("pointerdown", function(e){
+    drag={ y:e.clientY, pos:pos, moved:0 };
+    scroller.setPointerCapture && scroller.setPointerCapture(e.pointerId);
+  });
+  scroller.addEventListener("pointermove", function(e){
+    if(!drag) return;
+    var dy = e.clientY - drag.y;
+    drag.moved = Math.max(drag.moved, Math.abs(dy));
+    if(drag.moved>8){
+      pos = Math.min(maxPos, Math.max(0, drag.pos - dy*(S.mirrorY?-1:1)));
+      place();
+    }
+  });
+  scroller.addEventListener("pointerup", function(){
+    if(drag && drag.moved<=8){ toggle(); showHud(); }
+    drag=null;
+  });
+  scroller.addEventListener("pointercancel", function(){ drag=null; });
+
+  window.addEventListener("resize", function(){ if(stageOn){ measure(); } stats(); });
+
+  /* teclado */
+  document.addEventListener("keydown", function(e){
+    if(!stageOn){
+      if(e.key==="Enter" && (e.metaKey||e.ctrlKey)){ e.preventDefault(); openStage(); }
+      return;
+    }
+    var k = e.key;
+    var ae = document.activeElement;
+    if(ae && ae.tagName === "BUTTON") ae.blur();     // evita o botão em foco repetir a ação
+    if(k===" "||k==="Spacebar"||k==="Enter"||k==="PageDown"||k==="PageUp"||k==="MediaPlayPause"){
+      e.preventDefault(); toggle(); showHud(); return;
+    }
+    if(k==="ArrowUp"){ e.preventDefault(); setSpeed(4); return; }
+    if(k==="ArrowDown"){ e.preventDefault(); setSpeed(-4); return; }
+    if(k==="ArrowRight"){ e.preventDefault(); jump(3); return; }
+    if(k==="ArrowLeft"){ e.preventDefault(); jump(-3); return; }
+    if(k==="+"||k==="="){ e.preventDefault(); setFont(4); return; }
+    if(k==="-"||k==="_"){ e.preventDefault(); setFont(-4); return; }
+    if(k==="r"||k==="R"||k==="Home"){ e.preventDefault(); restart(); showHud(); return; }
+    if(k==="End"){ e.preventDefault(); pos=endPos; place(); return; }
+    if(k==="m"||k==="M"){ S.mirrorX=!S.mirrorX; save(); applyStyle(); showHud(); return; }
+    if(k==="v"||k==="V"){ S.mirrorY=!S.mirrorY; save(); applyStyle(); showHud(); return; }
+    if(k==="k"||k==="K"){ S.karaoke=!S.karaoke; save(); if(!S.karaoke) clearKaraoke(); place(); showHud(); return; }
+    if(k==="c"||k==="C"){ S.clock=!S.clock; save(); clock.className=S.clock?"":"off"; place(); showHud(); return; }
+    if(k==="g"||k==="G"){ toggleRec(); showHud(); return; }
+    if(k==="f"||k==="F"){ $("hFull").click(); return; }
+    if(k==="Escape"){ if(!document.fullscreenElement) closeStage(); return; }
+  });
+  document.addEventListener("fullscreenchange", function(){
+    if(stageOn) setTimeout(measure, 120);
+  });
+
+  paintEditor();
+  if(!S.script){
+    elScript.value = S.script =
+"# Episódio — exemplo\n\n[abre com a câmera no close]\n\nTodo empresário já ouviu que capital de giro é caro. O que quase ninguém mede é quanto, de fato, aquele dinheiro custa no fim do mês.\n[respiro]\nE é aí que a conta muda de dono.\n\n> lembrar de olhar para a câmera aqui\n\nPorque taxa de capa não é custo efetivo. Entre as duas tem IOF, tem garantia, tem prazo, tem reciprocidade. E tem o que você deixou de fazer porque o dinheiro entrou tarde.\n[respiro 1,5s]\nVamos abrir essa conta, linha por linha.";
+    save(); stats();
+  }
+})();
+</script>
+</body>
+</html>
