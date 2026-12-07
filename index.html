@@ -174,7 +174,7 @@ Respiro: [respiro 0,5s] — o prompter para nesse ponto pelo tempo indicado."></
       <label class="breathbox">de <input type="number" id="breathSec" min="0" max="10" step="0.1" value="0.5"> s
         <span style="color:#6f7b8a">(insere na posição do cursor)</span></label>
     </div>
-    <div class="row"><span class="stats" id="stats"></span></div>
+    <div class="row"><span class="stats" id="stats"></span><span class="stats" id="savedMark"></span></div>
     <div id="lastTake" class="row"></div>
   </div>
 
@@ -278,9 +278,22 @@ Respiro: [respiro 0,5s] — o prompter para nesse ponto pelo tempo indicado."></
   };
 
   /* ---------- memória local ---------- */
+  // Grava roteiro e ajustes a cada alteração. Mostra a hora do último salvamento.
   function save(){
-    try{ localStorage.setItem(KEY, JSON.stringify(S)); }catch(e){}
+    try{
+      localStorage.setItem(KEY, JSON.stringify(S));
+      var m = document.getElementById("savedMark");
+      if(m){ var d = new Date(); m.textContent = "salvo às "+d.getHours()+":"+String(d.getMinutes()).padStart(2,"0"); }
+    }catch(e){
+      var m2 = document.getElementById("savedMark");
+      if(m2) m2.textContent = "não consegui salvar neste navegador";
+    }
   }
+  // Ao sair da página ou trocar de app (comum no iPhone), grava de novo
+  window.addEventListener("pagehide", save);
+  document.addEventListener("visibilitychange", function(){ if(document.hidden) save(); });
+  // Pede ao navegador para não apagar estes dados
+  try{ if(navigator.storage && navigator.storage.persist) navigator.storage.persist(); }catch(e){}
   function load(){
     try{
       var raw = localStorage.getItem(KEY);
@@ -430,15 +443,27 @@ Respiro: [respiro 0,5s] — o prompter para nesse ponto pelo tempo indicado."></
   elScript.addEventListener("input", function(){ S.script = elScript.value; save(); stats(); });
 
   // + Adicionar respiro: insere [respiro X s] na posição do cursor
+  // Guarda a posição do cursor a cada toque no texto. No iPhone, ao tocar no botão
+  // o texto perde o foco e a seleção pode voltar ao fim: por isso o respiro usa
+  // a posição guardada, não a leitura no momento do clique.
+  var caret = { s:0, e:0 }, caretKnown = false;
+  function trackCaret(){
+    if(elScript.selectionStart!=null){ caret.s = elScript.selectionStart; caret.e = elScript.selectionEnd; caretKnown = true; }
+  }
+  ["keyup","click","select","input","blur","touchend","focus"].forEach(function(ev){
+    elScript.addEventListener(ev, trackCaret);
+  });
+
   $("breathBtn").addEventListener("click", function(){
     var sec = parseFloat(String($("breathSec").value).replace(",",".")); if(!(sec>=0)) sec = 0.5;
     var ins = "\n[respiro "+fmtSec(sec)+" s]\n";
-    var a = elScript.selectionStart, b = elScript.selectionEnd;
-    if(a==null){ a = b = elScript.value.length; }
+    var len = elScript.value.length;
+    var a = caretKnown ? Math.min(caret.s, len) : len;      // sem toque ainda: vai para o fim
+    var b = caretKnown ? Math.min(caret.e, len) : len;
     elScript.value = elScript.value.slice(0,a) + ins + elScript.value.slice(b);
-    var caret = a + ins.length;
-    elScript.focus();
-    elScript.setSelectionRange(caret, caret);
+    var pos2 = a + ins.length;
+    caret.s = caret.e = pos2;
+    try{ elScript.setSelectionRange(pos2, pos2); }catch(e){}
     S.script = elScript.value; save(); stats();
   });
 
